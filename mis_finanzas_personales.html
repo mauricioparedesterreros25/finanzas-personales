@@ -1,0 +1,1114 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#1B4332" />
+    <title>Mis Finanzas Personales</title>
+    <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+    <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+    <style>
+      html, body {
+        background-color: #EFEDE6;
+        color: #1F2937;
+        font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        -webkit-tap-highlight-color: transparent;
+        margin: 0;
+        padding: 0;
+      }
+      .tabular-nums { font-variant-numeric: tabular-nums; }
+      .no-scrollbar::-webkit-scrollbar { display: none; }
+      .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+    </style>
+  </head>
+  <body class="min-h-screen flex justify-center antialiased">
+    <div id="app" class="w-full max-w-[430px] min-h-screen flex flex-col relative shadow-xl overflow-x-hidden" style="background-color:#F8F7F2;"></div>
+
+    <script>
+      (function () {
+        const STORAGE_KEY = 'finanzas_personales_local_v1';
+        const MONTHS_ES = [
+          'Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio',
+          'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'
+        ];
+        const WEEKDAYS_ES = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'];
+        const PAYMENT_METHODS = [
+          { id: 'Efectivo', label: 'Efectivo', icon: 'banknote' },
+          { id: 'Transferencia', label: 'Transferencia', icon: 'arrow-left-right' },
+          { id: 'Tarjeta', label: 'Tarjeta', icon: 'credit-card' },
+          { id: 'Otro', label: 'Otro', icon: 'more-horizontal' },
+        ];
+        const ICON_OPTIONS = [
+          { id: 'tag', label: 'Etiqueta' },
+          { id: 'home', label: 'Hogar' },
+          { id: 'shopping-cart', label: 'Compras' },
+          { id: 'utensils', label: 'Comida' },
+          { id: 'zap', label: 'Servicios' },
+          { id: 'car', label: 'Transporte' },
+          { id: 'heart-pulse', label: 'Salud' },
+          { id: 'gift', label: 'Regalo' },
+          { id: 'briefcase', label: 'Trabajo' },
+          { id: 'laptop', label: 'Digital' },
+          { id: 'wallet', label: 'Dinero' },
+          { id: 'sparkles', label: 'Extra' },
+        ];
+
+        const DEFAULT_CATEGORIES = [
+          { id: 'cat_vivienda', name: 'Vivienda', type: 'expense', icon: 'home', color: '#1B4332' },
+          { id: 'cat_super', name: 'Supermercado', type: 'expense', icon: 'shopping-cart', color: '#2D6A4F' },
+          { id: 'cat_ocio', name: 'Alimentación / Ocio', type: 'expense', icon: 'utensils', color: '#B45309' },
+          { id: 'cat_servicios', name: 'Servicios', type: 'expense', icon: 'zap', color: '#0F766E' },
+          { id: 'cat_transporte', name: 'Transporte', type: 'expense', icon: 'car', color: '#4338CA' },
+          { id: 'cat_salud', name: 'Salud', type: 'expense', icon: 'heart-pulse', color: '#BE123C' },
+          { id: 'cat_otros_exp', name: 'Otros', type: 'expense', icon: 'tag', color: '#4B5563' },
+          { id: 'cat_salario', name: 'Salario', type: 'income', icon: 'briefcase', color: '#1B4332' },
+          { id: 'cat_freelance', name: 'Freelance', type: 'income', icon: 'laptop', color: '#2D6A4F' },
+          { id: 'cat_regalos', name: 'Regalos / Extra', type: 'income', icon: 'gift', color: '#047857' },
+          { id: 'cat_otros_inc', name: 'Otros Ingresos', type: 'income', icon: 'wallet', color: '#374151' },
+        ];
+
+        const DEFAULT_BUDGETS = {
+          cat_vivienda: 400,
+          cat_super: 260,
+          cat_ocio: 150,
+          cat_servicios: 95,
+          cat_transporte: 70,
+          cat_salud: 80,
+          cat_otros_exp: 100,
+        };
+
+        // Helpers
+        const pad = (n) => String(n).padStart(2, '0');
+        const formatDateKey = (y, m, d) => `${y}-${pad(m + 1)}-${pad(d)}`;
+        const esc = (str) => String(str == null ? '' : str)
+          .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+        function getTodayInfo() {
+          const now = new Date();
+          return {
+            year: now.getFullYear(),
+            month: now.getMonth(),
+            day: now.getDate(),
+            key: formatDateKey(now.getFullYear(), now.getMonth(), now.getDate()),
+          };
+        }
+
+        function formatMoney(val) {
+          const num = Number(val) || 0;
+          const abs = Math.abs(num);
+          const f = abs.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+          return num < 0 ? `-$${f}` : `$${f}`;
+        }
+
+        function formatCompactMoney(val) {
+          const num = Number(val) || 0;
+          const abs = Math.abs(num);
+          if (abs === 0) return '';
+          const sign = num < 0 ? '-' : '+';
+          if (abs >= 1000) return `${sign}${(abs / 1000).toFixed(1)}k`;
+          return `${sign}${Math.round(abs)}`;
+        }
+
+        function formatHumanDate(dateKey) {
+          if (!dateKey) return '';
+          const p = dateKey.split('-');
+          if (p.length !== 3) return dateKey;
+          return `${Number(p[2])} de ${MONTHS_ES[Number(p[1]) - 1]} de ${Number(p[0])}`;
+        }
+
+        function mapOldIcon(name) {
+          if (name === 'cart') return 'shopping-cart';
+          if (name === 'heart') return 'heart-pulse';
+          return name || 'tag';
+        }
+
+        function createSampleData(today) {
+          const y = today.year, m = today.month;
+          const maxD = new Date(y, m + 1, 0).getDate();
+          const d = (n) => formatDateKey(y, m, Math.min(n, maxD));
+          const nextM = new Date(y, m + 1, 1);
+          return {
+            transactions: [
+              { id: 'tx_s1', type: 'income', amount: 1250, description: 'Sueldo mensual', categoryId: 'cat_salario', date: d(1), paymentMethod: 'Transferencia', status: 'realizado', isSample: true },
+              { id: 'tx_s2', type: 'expense', amount: 380, description: 'Arriendo departamento', categoryId: 'cat_vivienda', date: d(2), paymentMethod: 'Transferencia', status: 'pagado', isSample: true },
+              { id: 'tx_s3', type: 'expense', amount: 94.6, description: 'Compra semanal supermercado', categoryId: 'cat_super', date: d(4), paymentMethod: 'Tarjeta', status: 'pagado', isSample: true },
+              { id: 'tx_s4', type: 'expense', amount: 34.5, description: 'Energía eléctrica', categoryId: 'cat_servicios', date: d(6), paymentMethod: 'Transferencia', status: 'pagado', isSample: true },
+              { id: 'tx_s5', type: 'expense', amount: 28, description: 'Almuerzo y café en el centro', categoryId: 'cat_ocio', date: d(8), paymentMethod: 'Efectivo', status: 'pagado', isSample: true },
+              { id: 'tx_s6', type: 'expense', amount: 18, description: 'Recarga transporte urbano', categoryId: 'cat_transporte', date: d(10), paymentMethod: 'Efectivo', status: 'pagado', isSample: true },
+              { id: 'tx_s7', type: 'income', amount: 320, description: 'Consultoría de diseño', categoryId: 'cat_freelance', date: d(12), paymentMethod: 'Transferencia', status: 'realizado', isSample: true },
+              { id: 'tx_s8', type: 'expense', amount: 88.4, description: 'Mercado y despensa', categoryId: 'cat_super', date: d(14), paymentMethod: 'Tarjeta', status: 'pagado', isSample: true },
+              { id: 'tx_s9', type: 'expense', amount: 45, description: 'Consulta odontológica', categoryId: 'cat_salud', date: d(16), paymentMethod: 'Tarjeta', status: 'pagado', isSample: true },
+              { id: 'tx_s10', type: 'expense', amount: 36, description: 'Internet fibra óptica', categoryId: 'cat_servicios', date: d(19), paymentMethod: 'Transferencia', status: 'pagado', isSample: true },
+              { id: 'tx_s11', type: 'expense', amount: 52, description: 'Cena con amigos', categoryId: 'cat_ocio', date: d(21), paymentMethod: 'Tarjeta', status: 'pagado', isSample: true },
+              { id: 'tx_s12', type: 'expense', amount: 42.5, description: 'Regalos de fin de año', categoryId: 'cat_otros_exp', date: d(23), paymentMethod: 'Efectivo', status: 'pagado', isSample: true },
+              { id: 'tx_s13', type: 'income', amount: 240, description: 'Bono / pago freelance pendiente', categoryId: 'cat_freelance', date: d(26), paymentMethod: 'Transferencia', status: 'planificado', isSample: true },
+              { id: 'tx_s14', type: 'expense', amount: 24, description: 'Agua potable y plan móvil', categoryId: 'cat_servicios', date: d(27), paymentMethod: 'Transferencia', status: 'planificado', isSample: true },
+              { id: 'tx_s15', type: 'expense', amount: 65, description: 'Compras cena de fin de año', categoryId: 'cat_super', date: d(29), paymentMethod: 'Tarjeta', status: 'planificado', isSample: true },
+            ],
+            categories: DEFAULT_CATEGORIES.slice(),
+            budgets: Object.assign({}, DEFAULT_BUDGETS),
+            goals: [
+              { id: 'goal_s1', name: 'Fondo de emergencia', targetAmount: 2000, currentAmount: 420, targetDate: `${y + 1}-07-15`, isSample: true },
+              { id: 'goal_s2', name: 'Escapada de feriado', targetAmount: 450, currentAmount: 130, targetDate: formatDateKey(nextM.getFullYear(), nextM.getMonth(), 15), isSample: true },
+            ],
+            hasSampleData: true,
+          };
+        }
+
+        function loadData(today) {
+          try {
+            const raw = localStorage.getItem(STORAGE_KEY);
+            if (raw) {
+              const p = JSON.parse(raw);
+              if (p && Array.isArray(p.transactions) && Array.isArray(p.categories)) {
+                return {
+                  transactions: p.transactions,
+                  categories: p.categories.length ? p.categories : DEFAULT_CATEGORIES.slice(),
+                  budgets: p.budgets || Object.assign({}, DEFAULT_BUDGETS),
+                  goals: Array.isArray(p.goals) ? p.goals : [],
+                  hasSampleData: Boolean(p.hasSampleData),
+                };
+              }
+            }
+          } catch (e) {}
+          return createSampleData(today);
+        }
+
+        function saveData() {
+          try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state.data)); } catch (e) {}
+        }
+
+        const today = getTodayInfo();
+        const state = {
+          data: loadData(today),
+          activeTab: 'calendario',
+          calendarMode: 'mes',
+          selectedYear: today.year,
+          selectedMonth: today.month,
+          selectedDate: today.key,
+          dayTypeFilter: 'todos',
+          dayCategoryFilter: 'todas',
+          editingBudgetCatId: null,
+          showNewBudgetCat: false,
+          newBudgetCatIcon: 'tag',
+          showNewGoalForm: false,
+          goalAction: null,
+          txSheet: null, // null or { tx, type, amount, description, categoryId, date, paymentMethod, isCompleted, showNewCat, manageCats, newCatIcon, error }
+          settingsOpen: false,
+          confirmModal: null,
+          toast: null,
+        };
+
+        let toastTimer = null;
+        function showToast(msg, tone = 'success') {
+          state.toast = { msg, tone };
+          if (toastTimer) clearTimeout(toastTimer);
+          render();
+          toastTimer = setTimeout(() => { state.toast = null; render(); }, 2500);
+        }
+
+        function computeMetrics() {
+          const catMap = {};
+          state.data.categories.forEach((c) => { catMap[c.id] = c; });
+          const totalSavedInGoals = state.data.goals.reduce((s, g) => s + (Number(g.currentAmount) || 0), 0);
+          let allInc = 0, allExp = 0;
+          state.data.transactions.forEach((tx) => {
+            const a = Number(tx.amount) || 0;
+            if (tx.type === 'income' && tx.status === 'realizado') allInc += a;
+            if (tx.type === 'expense' && tx.status === 'pagado') allExp += a;
+          });
+          const prefix = `${state.selectedYear}-${pad(state.selectedMonth + 1)}`;
+          const monthTxs = state.data.transactions.filter((tx) => tx.date && tx.date.startsWith(prefix));
+          let realInc = 0, planInc = 0, paidExp = 0, planExp = 0;
+          const expPaid = {}, expPlan = {}, incReal = {}, byDay = {};
+          monthTxs.forEach((tx) => {
+            const a = Number(tx.amount) || 0;
+            if (!byDay[tx.date]) byDay[tx.date] = [];
+            byDay[tx.date].push(tx);
+            if (tx.type === 'income') {
+              if (tx.status === 'realizado') { realInc += a; incReal[tx.categoryId] = (incReal[tx.categoryId] || 0) + a; }
+              else planInc += a;
+            } else {
+              if (tx.status === 'pagado') { paidExp += a; expPaid[tx.categoryId] = (expPaid[tx.categoryId] || 0) + a; }
+              else { planExp += a; expPlan[tx.categoryId] = (expPlan[tx.categoryId] || 0) + a; }
+            }
+          });
+          const netReal = realInc - paidExp;
+          const netPlanned = planInc - planExp;
+          const projected = (realInc + planInc) - (paidExp + planExp);
+          const savingsRate = realInc > 0 ? (netReal / realInc) * 100 : 0;
+          return {
+            catMap, totalSavedInGoals,
+            availableReal: allInc - allExp - totalSavedInGoals,
+            monthTxs, realInc, planInc, paidExp, planExp,
+            netReal, netPlanned, projected, savingsRate,
+            expPaid, expPlan, incReal, byDay,
+          };
+        }
+
+        function iconHtml(name, cls = 'w-4 h-4') {
+          return `<i data-lucide="${mapOldIcon(name)}" class="${cls}"></i>`;
+        }
+
+        function renderTxCard(tx, catMap) {
+          const cat = catMap[tx.categoryId];
+          const isInc = tx.type === 'income';
+          const isDone = isInc ? tx.status === 'realizado' : tx.status === 'pagado';
+          const badgeCls = !isDone
+            ? 'bg-[#FEF3C7] text-[#B45309] border-[#F59E0B]/30'
+            : isInc
+            ? 'bg-[#E8F0EC] text-[#1B4332] border-[#2D6A4F]/30'
+            : 'bg-[#FEE2E2] text-[#DC2626] border-[#DC2626]/20';
+          const amtCls = !isDone ? 'text-[#D97706]' : isInc ? 'text-[#2D6A4F]' : 'text-[#DC2626]';
+          const statusLabel = isInc ? (isDone ? 'Realizado' : 'Planificado') : (isDone ? 'Pagado' : 'Planificado');
+          return `
+            <div class="bg-white border border-[#E5E7EB] rounded-2xl p-3.5 shadow-sm">
+              <div class="flex items-start gap-3">
+                <div class="w-11 h-11 rounded-xl flex items-center justify-center shrink-0 text-white" style="background-color:${cat ? cat.color : '#4B5563'}">
+                  ${iconHtml(cat ? cat.icon : 'tag', 'w-5 h-5')}
+                </div>
+                <div class="flex-1 min-w-0">
+                  <div class="flex items-start justify-between gap-2">
+                    <p class="text-[14px] font-semibold text-[#1F2937] leading-tight truncate">${esc(tx.description)}</p>
+                    <p class="text-[15px] font-bold tabular-nums shrink-0 ${amtCls}">${isInc ? '+' : '-'}${formatMoney(tx.amount)}</p>
+                  </div>
+                  <p class="text-[12px] text-[#6B7280] mt-0.5 truncate">${esc(cat ? cat.name : 'Categoría')} · ${esc(tx.paymentMethod)}</p>
+                  <div class="flex items-center justify-between gap-2 mt-2.5">
+                    <button type="button" data-action="toggle-status" data-id="${esc(tx.id)}" class="min-h-[32px] px-3 rounded-full border text-[11px] font-semibold inline-flex items-center gap-1 active:scale-95 transition-transform ${badgeCls}">
+                      ${iconHtml(isDone ? 'check' : 'clock', 'w-3 h-3')} ${statusLabel}
+                    </button>
+                    <div class="flex items-center gap-1">
+                      <button type="button" data-action="edit-tx" data-id="${esc(tx.id)}" class="w-9 h-9 rounded-lg flex items-center justify-center text-[#6B7280] hover:bg-[#F3F4F6]" aria-label="Editar">
+                        ${iconHtml('edit-3', 'w-4 h-4')}
+                      </button>
+                      <button type="button" data-action="delete-tx" data-id="${esc(tx.id)}" class="w-9 h-9 rounded-lg flex items-center justify-center text-[#6B7280] hover:text-[#DC2626] hover:bg-[#FEE2E2]/50" aria-label="Eliminar">
+                        ${iconHtml('trash-2', 'w-4 h-4')}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          `;
+        }
+
+        function renderCalendario(m) {
+          const daysInMonth = new Date(state.selectedYear, state.selectedMonth + 1, 0).getDate();
+          const firstOffset = (new Date(state.selectedYear, state.selectedMonth, 1).getDay() + 6) % 7;
+          const rawDayTxs = m.byDay[state.selectedDate] || [];
+
+          let content = `
+            <div class="bg-white border border-[#E5E7EB] p-1 rounded-xl grid grid-cols-2 gap-1 shadow-sm">
+              <button type="button" data-action="cal-mode" data-mode="mes" class="min-h-[40px] rounded-lg text-[13px] font-semibold ${state.calendarMode === 'mes' ? 'bg-[#1B4332] text-white shadow-sm' : 'text-[#6B7280]'}">Mes entero</button>
+              <button type="button" data-action="cal-mode" data-mode="dia" class="min-h-[40px] rounded-lg text-[13px] font-semibold ${state.calendarMode === 'dia' ? 'bg-[#1B4332] text-white shadow-sm' : 'text-[#6B7280]'}">Vista día</button>
+            </div>
+          `;
+
+          if (state.calendarMode === 'mes') {
+            let cells = '';
+            for (let i = 0; i < firstOffset; i++) cells += `<div class="h-[52px]"></div>`;
+            for (let d = 1; d <= daysInMonth; d++) {
+              const dk = formatDateKey(state.selectedYear, state.selectedMonth, d);
+              const txs = m.byDay[dk] || [];
+              let hasInc = false, hasPaid = false, hasPlan = false, net = 0;
+              txs.forEach((tx) => {
+                const a = Number(tx.amount) || 0;
+                if (tx.type === 'income') { hasInc = true; net += a; }
+                else { if (tx.status === 'pagado') hasPaid = true; else hasPlan = true; net -= a; }
+              });
+              const isSel = dk === state.selectedDate;
+              const isTod = dk === today.key;
+              cells += `
+                <button type="button" data-action="select-date" data-date="${dk}" class="h-[52px] rounded-xl flex flex-col items-center justify-between py-1.5 px-0.5 border transition-all ${isSel ? 'bg-[#E8F0EC] border-[#1B4332] shadow-sm' : isTod ? 'bg-[#FEF3C7]/40 border-[#D97706]/40' : 'border-transparent hover:bg-[#F8F7F2]'}">
+                  <span class="text-[12px] leading-none tabular-nums ${isSel ? 'font-bold text-[#1B4332]' : isTod ? 'font-bold text-[#B45309]' : 'font-medium text-[#1F2937]'}">${d}</span>
+                  <div class="flex items-center gap-0.5 h-1.5">
+                    ${hasInc ? '<span class="w-1.5 h-1.5 rounded-full bg-[#2D6A4F]"></span>' : ''}
+                    ${hasPaid ? '<span class="w-1.5 h-1.5 rounded-full bg-[#DC2626]"></span>' : ''}
+                    ${hasPlan ? '<span class="w-1.5 h-1.5 rounded-full bg-[#D97706]"></span>' : ''}
+                  </div>
+                  <span class="text-[9px] leading-none font-semibold tabular-nums truncate w-full text-center ${net > 0 ? 'text-[#2D6A4F]' : net < 0 ? 'text-[#DC2626]' : 'text-transparent'}">${txs.length > 0 ? (formatCompactMoney(net) || '0') : '.'}</span>
+                </button>
+              `;
+            }
+
+            content += `
+              <div class="bg-white border border-[#E5E7EB] rounded-2xl p-3 shadow-sm">
+                <div class="grid grid-cols-7 gap-1 mb-2">
+                  ${WEEKDAYS_ES.map((w) => `<div class="text-center text-[11px] font-semibold text-[#6B7280] uppercase">${w}</div>`).join('')}
+                </div>
+                <div class="grid grid-cols-7 gap-1">${cells}</div>
+                <div class="flex items-center justify-center gap-4 mt-3 pt-2.5 border-t border-[#E5E7EB]/70">
+                  <span class="flex items-center gap-1 text-[10px] text-[#6B7280]"><span class="w-2 h-2 rounded-full bg-[#2D6A4F]"></span> Ingreso</span>
+                  <span class="flex items-center gap-1 text-[10px] text-[#6B7280]"><span class="w-2 h-2 rounded-full bg-[#DC2626]"></span> Pagado</span>
+                  <span class="flex items-center gap-1 text-[10px] text-[#6B7280]"><span class="w-2 h-2 rounded-full bg-[#D97706]"></span> Planificado</span>
+                </div>
+              </div>
+              <div class="space-y-2.5">
+                <div class="flex items-center justify-between px-1">
+                  <h2 class="text-[14px] font-semibold text-[#1F2937]">${formatHumanDate(state.selectedDate)}</h2>
+                  <span class="text-[12px] text-[#6B7280] font-medium">${rawDayTxs.length} ${rawDayTxs.length === 1 ? 'movimiento' : 'movimientos'}</span>
+                </div>
+                ${rawDayTxs.length === 0 ? `
+                  <div class="bg-white border border-dashed border-[#D1D5DB] rounded-2xl p-5 text-center">
+                    <p class="text-[13px] text-[#6B7280]">Sin movimientos registrados en esta fecha.</p>
+                    <button type="button" data-action="open-new-tx" class="mt-3 inline-flex items-center gap-1.5 min-h-[40px] px-4 rounded-xl bg-[#E8F0EC] text-[#1B4332] text-[13px] font-semibold">${iconHtml('plus', 'w-4 h-4')} Registrar movimiento</button>
+                  </div>
+                ` : `<div class="space-y-2">${rawDayTxs.map((tx) => renderTxCard(tx, m.catMap)).join('')}</div>`}
+              </div>
+            `;
+          } else {
+            let strip = '';
+            for (let d = 1; d <= daysInMonth; d++) {
+              const dk = formatDateKey(state.selectedYear, state.selectedMonth, d);
+              const wd = WEEKDAYS_ES[(new Date(state.selectedYear, state.selectedMonth, d).getDay() + 6) % 7];
+              const isSel = dk === state.selectedDate;
+              strip += `
+                <button type="button" data-action="select-date" data-date="${dk}" class="shrink-0 w-[48px] h-[64px] rounded-2xl flex flex-col items-center justify-center gap-1 border ${isSel ? 'bg-[#1B4332] border-[#1B4332] text-white shadow-sm' : 'bg-white border-[#E5E7EB] text-[#1F2937]'}">
+                  <span class="text-[10px] font-medium uppercase ${isSel ? 'text-emerald-100' : 'text-[#6B7280]'}">${wd}</span>
+                  <span class="text-[15px] font-bold tabular-nums leading-none">${d}</span>
+                </button>
+              `;
+            }
+            const filtered = rawDayTxs.filter((tx) => {
+              if (state.dayTypeFilter !== 'todos' && tx.type !== state.dayTypeFilter) return false;
+              if (state.dayCategoryFilter !== 'todas' && tx.categoryId !== state.dayCategoryFilter) return false;
+              return true;
+            });
+            const catOpts = state.data.categories
+              .filter((c) => state.dayTypeFilter === 'todos' || c.type === state.dayTypeFilter)
+              .map((c) => `<option value="${esc(c.id)}" ${state.dayCategoryFilter === c.id ? 'selected' : ''}>${esc(c.name)}</option>`)
+              .join('');
+
+            content += `
+              <div class="flex gap-1.5 overflow-x-auto pb-2 no-scrollbar">${strip}</div>
+              <div class="bg-white border border-[#E5E7EB] rounded-2xl p-3 space-y-2.5 shadow-sm">
+                <div class="flex items-center gap-1.5">
+                  ${[['todos','Todos'],['income','Ingresos'],['expense','Gastos']].map(([id, label]) => `
+                    <button type="button" data-action="day-filter" data-val="${id}" class="flex-1 min-h-[38px] rounded-xl text-[12px] font-semibold ${state.dayTypeFilter === id ? 'bg-[#E8F0EC] text-[#1B4332] border border-[#2D6A4F]/30' : 'bg-[#F8F7F2] text-[#6B7280] border border-transparent'}">${label}</button>
+                  `).join('')}
+                </div>
+                <select id="day-cat-select" class="w-full min-h-[38px] bg-[#F8F7F2] border border-[#E5E7EB] rounded-xl px-2.5 text-[12px] text-[#1F2937] font-medium">
+                  <option value="todas">Todas las categorías</option>
+                  ${catOpts}
+                </select>
+              </div>
+              <div class="space-y-2.5">
+                <h2 class="text-[14px] font-semibold text-[#1F2937] px-1">${formatHumanDate(state.selectedDate)}</h2>
+                ${filtered.length === 0 ? `
+                  <div class="bg-white border border-dashed border-[#D1D5DB] rounded-2xl p-5 text-center">
+                    <p class="text-[13px] text-[#6B7280]">Sin movimientos para este filtro.</p>
+                    <button type="button" data-action="open-new-tx" class="mt-3 inline-flex items-center gap-1.5 min-h-[40px] px-4 rounded-xl bg-[#E8F0EC] text-[#1B4332] text-[13px] font-semibold">${iconHtml('plus', 'w-4 h-4')} Registrar movimiento</button>
+                  </div>
+                ` : `<div class="space-y-2">${filtered.map((tx) => renderTxCard(tx, m.catMap)).join('')}</div>`}
+              </div>
+            `;
+          }
+          return content;
+        }
+
+        function renderBalance(m) {
+          const expRows = Object.entries(m.expPaid)
+            .map(([id, amt]) => ({ id, amt, cat: m.catMap[id], pct: m.paidExp > 0 ? (amt / m.paidExp) * 100 : 0 }))
+            .sort((a, b) => b.amt - a.amt);
+          const incRows = Object.entries(m.incReal)
+            .map(([id, amt]) => ({ id, amt, cat: m.catMap[id], pct: m.realInc > 0 ? (amt / m.realInc) * 100 : 0 }))
+            .sort((a, b) => b.amt - a.amt);
+          const srClamped = Math.max(0, Math.min(100, m.savingsRate));
+          const srColor = m.savingsRate >= 20 ? '#1B4332' : m.savingsRate >= 0 ? '#D97706' : '#DC2626';
+
+          return `
+            <div class="px-1">
+              <h2 class="text-[16px] font-bold text-[#1F2937]">Balance de ${MONTHS_ES[state.selectedMonth]} ${state.selectedYear}</h2>
+              <p class="text-[12px] text-[#6B7280]">Resumen ejecutivo de caja y proyección mensual</p>
+            </div>
+            <div class="bg-white border border-[#E5E7EB] rounded-2xl p-4 shadow-sm space-y-3">
+              <div class="flex items-center justify-between">
+                <h3 class="text-[13px] font-semibold text-[#1F2937]">Flujo Real (Caja)</h3>
+                <span class="text-[11px] font-medium text-[#2D6A4F] bg-[#E8F0EC] px-2 py-0.5 rounded-full">Solo realizados / pagados</span>
+              </div>
+              <div class="grid grid-cols-2 gap-2.5">
+                <div class="bg-[#F8F7F2] rounded-xl p-3">
+                  <p class="text-[11px] text-[#6B7280]">Ingresos Realizados</p>
+                  <p class="text-[17px] font-bold text-[#1B4332] tabular-nums mt-1">${formatMoney(m.realInc)}</p>
+                </div>
+                <div class="bg-[#F8F7F2] rounded-xl p-3">
+                  <p class="text-[11px] text-[#6B7280]">Egresos Pagados</p>
+                  <p class="text-[17px] font-bold text-[#DC2626] tabular-nums mt-1">${formatMoney(m.paidExp)}</p>
+                </div>
+              </div>
+              <div class="flex items-center justify-between pt-2.5 border-t border-[#E5E7EB]">
+                <span class="text-[13px] font-semibold text-[#1F2937]">Balance Neto Real</span>
+                <span class="text-[19px] font-bold tabular-nums ${m.netReal >= 0 ? 'text-[#1B4332]' : 'text-[#DC2626]'}">${m.netReal >= 0 ? '+' : ''}${formatMoney(m.netReal)}</span>
+              </div>
+            </div>
+            <div class="bg-white border border-[#E5E7EB] rounded-2xl p-4 shadow-sm space-y-3">
+              <div class="flex items-center justify-between">
+                <h3 class="text-[13px] font-semibold text-[#1F2937]">Proyección de Cierre</h3>
+                <span class="text-[11px] font-medium text-[#B45309] bg-[#FEF3C7] px-2 py-0.5 rounded-full">Incluye planificados</span>
+              </div>
+              <div class="flex justify-between text-[13px]"><span class="text-[#6B7280]">Por cobrar</span><span class="font-semibold text-[#2D6A4F] tabular-nums">+${formatMoney(m.planInc)}</span></div>
+              <div class="flex justify-between text-[13px]"><span class="text-[#6B7280]">Por pagar</span><span class="font-semibold text-[#D97706] tabular-nums">-${formatMoney(m.planExp)}</span></div>
+              <div class="flex justify-between pt-2.5 border-t border-[#E5E7EB]">
+                <span class="text-[13px] font-semibold text-[#1F2937]">Balance Neto Proyectado</span>
+                <span class="text-[18px] font-bold tabular-nums ${m.projected >= 0 ? 'text-[#1B4332]' : 'text-[#DC2626]'}">${m.projected >= 0 ? '+' : ''}${formatMoney(m.projected)}</span>
+              </div>
+            </div>
+            <div class="bg-white border border-[#E5E7EB] rounded-2xl p-4 shadow-sm">
+              <div class="flex items-center justify-between mb-2">
+                <div><h3 class="text-[13px] font-semibold text-[#1F2937]">Tasa de Ahorro del Mes</h3><p class="text-[11px] text-[#6B7280]">Porcentaje de ingresos reales retenidos</p></div>
+                <span class="text-[24px] font-bold tabular-nums ${m.savingsRate >= 0 ? 'text-[#1B4332]' : 'text-[#DC2626]'}">${m.realInc > 0 ? m.savingsRate.toFixed(1) : '0.0'}%</span>
+              </div>
+              <div class="w-full h-2.5 bg-[#E5E7EB] rounded-full overflow-hidden"><div class="h-full rounded-full" style="width:${srClamped}%;background-color:${srColor}"></div></div>
+            </div>
+            <div class="bg-white border border-[#E5E7EB] rounded-2xl p-4 shadow-sm space-y-3">
+              <h3 class="text-[13px] font-semibold text-[#1F2937]">Gastos Pagados por Categoría</h3>
+              ${expRows.length === 0 ? '<p class="text-[13px] text-[#6B7280]">Sin gastos pagados este mes.</p>' : expRows.map((r) => `
+                <div class="space-y-1">
+                  <div class="flex items-center justify-between gap-2">
+                    <span class="text-[13px] font-medium truncate">${esc(r.cat ? r.cat.name : 'Otros')}</span>
+                    <span class="text-[13px] font-bold tabular-nums shrink-0">${formatMoney(r.amt)} <span class="text-[11px] font-normal text-[#6B7280]">${r.pct.toFixed(0)}%</span></span>
+                  </div>
+                  <div class="w-full h-2 bg-[#F3F4F6] rounded-full overflow-hidden"><div class="h-full rounded-full" style="width:${Math.min(100, r.pct)}%;background-color:${r.cat ? r.cat.color : '#DC2626'}"></div></div>
+                </div>
+              `).join('')}
+            </div>
+            <div class="bg-white border border-[#E5E7EB] rounded-2xl p-4 shadow-sm space-y-3">
+              <h3 class="text-[13px] font-semibold text-[#1F2937]">Fuentes de Ingreso Realizados</h3>
+              ${incRows.length === 0 ? '<p class="text-[13px] text-[#6B7280]">Sin ingresos realizados este mes.</p>' : incRows.map((r) => `
+                <div class="space-y-1">
+                  <div class="flex items-center justify-between gap-2">
+                    <span class="text-[13px] font-medium truncate">${esc(r.cat ? r.cat.name : 'Otros')}</span>
+                    <span class="text-[13px] font-bold text-[#1B4332] tabular-nums shrink-0">${formatMoney(r.amt)} <span class="text-[11px] font-normal text-[#6B7280]">${r.pct.toFixed(0)}%</span></span>
+                  </div>
+                  <div class="w-full h-2 bg-[#E8F0EC] rounded-full overflow-hidden"><div class="h-full rounded-full bg-[#2D6A4F]" style="width:${Math.min(100, r.pct)}%"></div></div>
+                </div>
+              `).join('')}
+            </div>
+          `;
+        }
+
+        function renderPresupuestos(m) {
+          const expCats = state.data.categories.filter((c) => c.type === 'expense');
+          const totalBudget = expCats.reduce((s, c) => s + (Number(state.data.budgets[c.id]) || 0), 0);
+          const totalSpent = expCats.reduce((s, c) => s + (m.expPaid[c.id] || 0), 0);
+
+          return `
+            <div class="bg-white border border-[#E5E7EB] rounded-2xl p-4 shadow-sm space-y-3">
+              <div class="flex items-start justify-between gap-2">
+                <div>
+                  <h2 class="text-[16px] font-bold text-[#1F2937]">Presupuestos de ${MONTHS_ES[state.selectedMonth]}</h2>
+                  <p class="text-[12px] text-[#6B7280]">Toca el límite para ajustarlo o gestiona categorías</p>
+                </div>
+                <div class="text-right shrink-0">
+                  <p class="text-[11px] text-[#6B7280]">Total pagado</p>
+                  <p class="text-[14px] font-bold tabular-nums">${formatMoney(totalSpent)} <span class="text-[11px] font-normal text-[#6B7280]">/ ${formatMoney(totalBudget)}</span></p>
+                </div>
+              </div>
+              <button type="button" data-action="toggle-new-budget-cat" class="w-full min-h-[42px] px-3.5 rounded-xl bg-[#E8F0EC] text-[#1B4332] text-[13px] font-semibold inline-flex items-center justify-center gap-1.5">
+                ${iconHtml(state.showNewBudgetCat ? 'x' : 'plus', 'w-4 h-4')} ${state.showNewBudgetCat ? 'Cancelar' : 'Agregar categoría de gasto'}
+              </button>
+            </div>
+            ${state.showNewBudgetCat ? `
+              <form id="new-budget-cat-form" class="bg-white border border-[#1B4332]/30 rounded-2xl p-4 shadow-sm space-y-3">
+                <h3 class="text-[14px] font-semibold text-[#1F2937]">Nueva categoría de presupuesto</h3>
+                <div class="grid grid-cols-3 gap-2">
+                  <div class="col-span-2">
+                    <label class="text-[11px] font-medium text-[#6B7280] block mb-1">Nombre</label>
+                    <input id="nbc-name" type="text" placeholder="Ej. Mascotas, Gimnasio..." required class="w-full min-h-[42px] px-3 rounded-xl border border-[#E5E7EB] bg-[#F8F7F2] text-[13px]" />
+                  </div>
+                  <div>
+                    <label class="text-[11px] font-medium text-[#6B7280] block mb-1">Límite ($)</label>
+                    <input id="nbc-limit" type="number" inputmode="decimal" step="any" min="0" placeholder="0" class="w-full min-h-[42px] px-2.5 rounded-xl border border-[#E5E7EB] bg-[#F8F7F2] text-[13px] text-right tabular-nums" />
+                  </div>
+                </div>
+                <div class="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
+                  ${ICON_OPTIONS.map((o) => `
+                    <button type="button" data-action="pick-nbc-icon" data-icon="${o.id}" class="w-9 h-9 rounded-xl flex items-center justify-center shrink-0 border ${state.newBudgetCatIcon === o.id ? 'bg-[#1B4332] text-white border-[#1B4332]' : 'bg-[#F8F7F2] text-[#4B5563] border-[#E5E7EB]'}">${iconHtml(o.id, 'w-4 h-4')}</button>
+                  `).join('')}
+                </div>
+                <button type="submit" class="w-full min-h-[44px] rounded-xl bg-[#1B4332] text-white text-[14px] font-semibold">Crear categoría</button>
+              </form>
+            ` : ''}
+            <div class="space-y-2.5">
+              ${expCats.map((cat) => {
+                const limit = Number(state.data.budgets[cat.id]) || 0;
+                const paid = m.expPaid[cat.id] || 0;
+                const planned = m.expPlan[cat.id] || 0;
+                const pctPaid = limit > 0 ? (paid / limit) * 100 : (paid > 0 ? 100 : 0);
+                const pctPlanned = limit > 0 ? (planned / limit) * 100 : 0;
+                let barColor = '#2D6A4F', stTxt = `${Math.round(pctPaid)}% utilizado`, stCls = 'text-[#2D6A4F]';
+                if (pctPaid >= 100) { barColor = '#DC2626'; stTxt = limit > 0 ? `Excedido por ${formatMoney(paid - limit)}` : 'Sin límite definido'; stCls = 'text-[#DC2626]'; }
+                else if (pctPaid >= 75) { barColor = '#D97706'; stTxt = `Cerca del límite (${Math.round(pctPaid)}%)`; stCls = 'text-[#B45309]'; }
+                const isEdit = state.editingBudgetCatId === cat.id;
+                return `
+                  <div class="bg-white border border-[#E5E7EB] rounded-2xl p-4 shadow-sm space-y-2.5">
+                    <div class="flex items-center justify-between gap-2">
+                      <div class="flex items-center gap-2.5 min-w-0">
+                        <div class="w-10 h-10 rounded-xl flex items-center justify-center text-white shrink-0" style="background-color:${cat.color || '#4B5563'}">${iconHtml(cat.icon, 'w-5 h-5')}</div>
+                        <div class="min-w-0">
+                          <p class="text-[14px] font-semibold text-[#1F2937] truncate">${esc(cat.name)}</p>
+                          <p class="text-[11px] font-semibold ${stCls}">${limit === 0 && paid === 0 ? 'Sin límite asignado' : stTxt}</p>
+                        </div>
+                      </div>
+                      ${!isEdit ? `
+                        <div class="flex items-center gap-1.5 shrink-0">
+                          <button type="button" data-action="edit-budget" data-id="${esc(cat.id)}" class="min-h-[38px] px-3 rounded-xl bg-[#F8F7F2] border border-[#E5E7EB] text-right">
+                            <p class="text-[10px] text-[#6B7280] leading-none">Límite</p>
+                            <p class="text-[13px] font-bold text-[#1F2937] tabular-nums mt-0.5">${formatMoney(limit)}</p>
+                          </button>
+                          <button type="button" data-action="delete-cat" data-id="${esc(cat.id)}" ${expCats.length <= 1 ? 'disabled' : ''} class="w-9 h-9 rounded-xl flex items-center justify-center text-[#9CA3AF] hover:text-[#DC2626] hover:bg-[#FEE2E2]/60 disabled:opacity-30" aria-label="Eliminar categoría">${iconHtml('trash-2', 'w-4 h-4')}</button>
+                        </div>
+                      ` : `
+                        <div class="flex items-center gap-1.5 shrink-0">
+                          <input id="budget-edit-input" type="number" inputmode="decimal" step="any" min="0" value="${limit || ''}" class="w-20 min-h-[38px] px-2 rounded-xl border border-[#1B4332] text-[13px] font-semibold text-right tabular-nums" />
+                          <button type="button" data-action="save-budget" data-id="${esc(cat.id)}" class="w-9 h-9 rounded-xl bg-[#1B4332] text-white flex items-center justify-center">${iconHtml('check', 'w-4 h-4')}</button>
+                        </div>
+                      `}
+                    </div>
+                    <div class="w-full h-3 bg-[#F3F4F6] rounded-full overflow-hidden flex">
+                      <div class="h-full" style="width:${Math.min(100, pctPaid)}%;background-color:${barColor}"></div>
+                      ${pctPlanned > 0 && pctPaid < 100 ? `<div class="h-full opacity-55" style="width:${Math.min(100 - pctPaid, pctPlanned)}%;background-color:#D97706"></div>` : ''}
+                    </div>
+                    <div class="flex items-center justify-between text-[12px]">
+                      <span class="text-[#6B7280]">Pagado: <strong class="text-[#1F2937] tabular-nums">${formatMoney(paid)}</strong></span>
+                      ${planned > 0 ? `<span class="text-[#B45309] font-medium tabular-nums">Planificado: ${formatMoney(planned)}</span>` : `<span class="text-[#6B7280] tabular-nums">Disponible: ${formatMoney(Math.max(0, limit - paid))}</span>`}
+                    </div>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          `;
+        }
+
+        function renderMetas(m) {
+          return `
+            <div class="bg-white border border-[#E5E7EB] rounded-2xl p-4 shadow-sm flex items-center justify-between gap-3">
+              <div>
+                <h2 class="text-[16px] font-bold text-[#1F2937]">Metas de Ahorro</h2>
+                <p class="text-[12px] text-[#6B7280] mt-0.5">Total apartado: <strong class="text-[#1B4332] tabular-nums">${formatMoney(m.totalSavedInGoals)}</strong></p>
+              </div>
+              <button type="button" data-action="toggle-new-goal" class="min-h-[42px] px-3.5 rounded-xl bg-[#1B4332] text-white text-[13px] font-semibold inline-flex items-center gap-1.5 shrink-0">${iconHtml('plus', 'w-4 h-4')} Nueva meta</button>
+            </div>
+            ${state.showNewGoalForm ? `
+              <form id="new-goal-form" class="bg-white border border-[#1B4332]/30 rounded-2xl p-4 shadow-sm space-y-3">
+                <h3 class="text-[14px] font-semibold text-[#1F2937]">Crear meta personal</h3>
+                <input id="goal-name" type="text" placeholder="Nombre (ej. Fondo de emergencia)" required class="w-full min-h-[44px] px-3 rounded-xl border border-[#E5E7EB] bg-[#F8F7F2] text-[14px]" />
+                <div class="grid grid-cols-2 gap-2.5">
+                  <input id="goal-target" type="number" inputmode="decimal" step="any" min="1" placeholder="Objetivo ($)" required class="w-full min-h-[44px] px-3 rounded-xl border border-[#E5E7EB] bg-[#F8F7F2] text-[14px] tabular-nums" />
+                  <input id="goal-initial" type="number" inputmode="decimal" step="any" min="0" placeholder="Inicial ($)" class="w-full min-h-[44px] px-3 rounded-xl border border-[#E5E7EB] bg-[#F8F7F2] text-[14px] tabular-nums" />
+                </div>
+                <input id="goal-date" type="date" class="w-full min-h-[44px] px-3 rounded-xl border border-[#E5E7EB] bg-[#F8F7F2] text-[14px]" />
+                <button type="submit" class="w-full min-h-[44px] rounded-xl bg-[#1B4332] text-white text-[14px] font-semibold">Guardar meta</button>
+              </form>
+            ` : ''}
+            ${state.data.goals.length === 0 ? `
+              <div class="bg-white border border-dashed border-[#D1D5DB] rounded-2xl p-6 text-center">
+                <p class="text-[13px] text-[#6B7280]">No tienes metas de ahorro activas.</p>
+              </div>
+            ` : state.data.goals.map((g) => {
+              const pct = g.targetAmount > 0 ? Math.min(100, (g.currentAmount / g.targetAmount) * 100) : 0;
+              const isAct = state.goalAction && state.goalAction.goalId === g.id;
+              return `
+                <div class="bg-white border border-[#E5E7EB] rounded-2xl p-4 shadow-sm space-y-3">
+                  <div class="flex items-start justify-between gap-2">
+                    <div>
+                      <h3 class="text-[15px] font-bold text-[#1F2937]">${esc(g.name)}</h3>
+                      ${g.targetDate ? `<p class="text-[11px] text-[#6B7280] mt-0.5">Objetivo: ${formatHumanDate(g.targetDate)}</p>` : ''}
+                    </div>
+                    <button type="button" data-action="delete-goal" data-id="${esc(g.id)}" class="w-9 h-9 rounded-lg flex items-center justify-center text-[#9CA3AF] hover:text-[#DC2626]">${iconHtml('trash-2', 'w-4 h-4')}</button>
+                  </div>
+                  <div>
+                    <div class="flex items-baseline justify-between mb-1.5">
+                      <span class="text-[20px] font-bold text-[#1B4332] tabular-nums">${formatMoney(g.currentAmount)}</span>
+                      <span class="text-[12px] text-[#6B7280] tabular-nums">de ${formatMoney(g.targetAmount)} (${Math.round(pct)}%)</span>
+                    </div>
+                    <div class="w-full h-3 bg-[#E8F0EC] rounded-full overflow-hidden"><div class="h-full rounded-full" style="width:${pct}%;background-color:${pct >= 100 ? '#1B4332' : '#2D6A4F'}"></div></div>
+                  </div>
+                  ${!isAct ? `
+                    <div class="grid grid-cols-2 gap-2">
+                      <button type="button" data-action="goal-open-act" data-id="${esc(g.id)}" data-mode="add" class="min-h-[44px] rounded-xl bg-[#E8F0EC] text-[#1B4332] text-[13px] font-semibold inline-flex items-center justify-center gap-1.5">${iconHtml('plus-circle', 'w-4 h-4')} Abonar</button>
+                      <button type="button" data-action="goal-open-act" data-id="${esc(g.id)}" data-mode="withdraw" ${g.currentAmount <= 0 ? 'disabled' : ''} class="min-h-[44px] rounded-xl bg-[#F8F7F2] border border-[#E5E7EB] text-[#1F2937] text-[13px] font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-40">${iconHtml('minus-circle', 'w-4 h-4')} Retirar</button>
+                    </div>
+                  ` : `
+                    <div class="bg-[#F8F7F2] border border-[#E5E7EB] rounded-xl p-3 space-y-2">
+                      <div class="flex items-center justify-between">
+                        <span class="text-[12px] font-semibold">${state.goalAction.mode === 'add' ? 'Abonar desde Saldo Disponible' : 'Retirar al Saldo Disponible'}</span>
+                        <button type="button" data-action="goal-cancel-act" class="text-[#6B7280]">${iconHtml('x', 'w-4 h-4')}</button>
+                      </div>
+                      <div class="flex items-center gap-2">
+                        <input id="goal-act-amt" type="number" inputmode="decimal" step="any" min="0.01" placeholder="0.00" class="flex-1 min-h-[42px] px-3 rounded-xl bg-white border border-[#E5E7EB] text-[14px] font-semibold tabular-nums" />
+                        <button type="button" data-action="goal-confirm-act" data-id="${esc(g.id)}" class="min-h-[42px] px-4 rounded-xl bg-[#1B4332] text-white text-[13px] font-semibold">Confirmar</button>
+                      </div>
+                    </div>
+                  `}
+                </div>
+              `;
+            }).join('')}
+          `;
+        }
+
+        function renderTxSheet() {
+          const s = state.txSheet;
+          if (!s) return '';
+          const cats = state.data.categories.filter((c) => c.type === s.type);
+          if (!cats.some((c) => c.id === s.categoryId) && cats.length) s.categoryId = cats[0].id;
+          return `
+            <div class="fixed inset-0 z-50 flex items-end justify-center bg-black/45">
+              <div class="w-full max-w-[430px] max-h-[92vh] bg-white rounded-t-3xl flex flex-col shadow-2xl overflow-hidden">
+                <div class="pt-2.5 pb-2 px-5 flex items-center justify-between border-b border-[#E5E7EB]">
+                  <div class="w-8"></div>
+                  <div class="flex flex-col items-center gap-1.5">
+                    <div class="w-10 h-1 rounded-full bg-[#D1D5DB]"></div>
+                    <h2 class="text-[15px] font-bold text-[#1F2937]">${s.id ? 'Editar movimiento' : 'Registrar movimiento'}</h2>
+                  </div>
+                  <button type="button" data-action="close-tx-sheet" class="w-9 h-9 rounded-full flex items-center justify-center text-[#6B7280]">${iconHtml('x', 'w-5 h-5')}</button>
+                </div>
+                <form id="tx-form" class="overflow-y-auto p-5 space-y-4">
+                  <div class="grid grid-cols-2 gap-2">
+                    <button type="button" data-action="tx-type" data-val="income" class="min-h-[48px] rounded-2xl text-[14px] font-bold border ${s.type === 'income' ? 'bg-[#E8F0EC] border-[#1B4332] text-[#1B4332]' : 'bg-[#F8F7F2] border-transparent text-[#6B7280]'}">+ Ingreso</button>
+                    <button type="button" data-action="tx-type" data-val="expense" class="min-h-[48px] rounded-2xl text-[14px] font-bold border ${s.type === 'expense' ? 'bg-[#FEE2E2] border-[#DC2626] text-[#DC2626]' : 'bg-[#F8F7F2] border-transparent text-[#6B7280]'}">- Egreso</button>
+                  </div>
+                  <div class="bg-[#F8F7F2] border border-[#E5E7EB] rounded-2xl px-4 py-3 flex items-center gap-2">
+                    <span class="text-[28px] font-bold text-[#6B7280]">$</span>
+                    <input id="tx-amount" type="number" inputmode="decimal" step="any" min="0.01" value="${esc(s.amount)}" placeholder="0.00" class="w-full bg-transparent text-[32px] font-bold tabular-nums focus:outline-none" />
+                  </div>
+                  <input id="tx-desc" type="text" value="${esc(s.description)}" placeholder="Concepto / Descripción" class="w-full min-h-[44px] px-3.5 rounded-xl bg-[#F8F7F2] border border-[#E5E7EB] text-[14px]" />
+                  <div>
+                    <div class="flex items-center justify-between mb-1.5">
+                      <label class="text-[12px] font-semibold text-[#6B7280]">Categoría</label>
+                      ${cats.length > 1 ? `<button type="button" data-action="tx-toggle-manage-cats" class="text-[11px] font-semibold px-2 py-0.5 rounded-lg ${s.manageCats ? 'bg-[#FEE2E2] text-[#DC2626]' : 'text-[#6B7280]'}">${s.manageCats ? 'Listo' : 'Eliminar'}</button>` : ''}
+                    </div>
+                    <div class="grid grid-cols-3 gap-1.5">
+                      ${cats.map((c) => `
+                        <div class="relative">
+                          <button type="button" data-action="tx-pick-cat" data-id="${esc(c.id)}" class="w-full min-h-[44px] px-2 py-2 rounded-xl border text-[11px] font-semibold flex flex-col items-center justify-center gap-1 ${s.manageCats ? 'bg-[#FEE2E2]/40 border-[#DC2626]/40 text-[#991B1B]' : s.categoryId === c.id ? 'bg-[#E8F0EC] border-[#1B4332] text-[#1B4332]' : 'bg-white border-[#E5E7EB] text-[#4B5563]'}">
+                            ${iconHtml(c.icon, 'w-4 h-4')}
+                            <span class="truncate w-full text-center leading-tight">${esc(c.name)}</span>
+                          </button>
+                          ${s.manageCats ? `<span class="pointer-events-none absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-[#DC2626] text-white flex items-center justify-center text-[12px] font-bold">×</span>` : ''}
+                        </div>
+                      `).join('')}
+                      <button type="button" data-action="tx-toggle-new-cat" class="min-h-[44px] px-2 py-2 rounded-xl border border-dashed border-[#9CA3AF] text-[11px] font-semibold text-[#4B5563] flex flex-col items-center justify-center gap-1">${iconHtml('plus', 'w-4 h-4')}<span>Nueva</span></button>
+                    </div>
+                    ${s.showNewCat ? `
+                      <div class="mt-2 p-3 bg-[#F8F7F2] border border-[#E5E7EB] rounded-xl space-y-2">
+                        <input id="tx-new-cat-name" type="text" placeholder="Nombre de categoría" class="w-full min-h-[38px] px-3 rounded-lg bg-white border border-[#E5E7EB] text-[13px]" />
+                        <div class="flex items-center gap-1 overflow-x-auto pb-1 no-scrollbar">
+                          ${ICON_OPTIONS.map((o) => `<button type="button" data-action="tx-new-cat-icon" data-icon="${o.id}" class="w-8 h-8 rounded-lg flex items-center justify-center shrink-0 border ${s.newCatIcon === o.id ? 'bg-[#1B4332] text-white border-[#1B4332]' : 'bg-white text-[#4B5563] border-[#E5E7EB]'}">${iconHtml(o.id, 'w-4 h-4')}</button>`).join('')}
+                        </div>
+                        <button type="button" data-action="tx-create-cat" class="w-full min-h-[36px] rounded-lg bg-[#2D6A4F] text-white text-[12px] font-semibold">Agregar categoría</button>
+                      </div>
+                    ` : ''}
+                  </div>
+                  <input id="tx-date" type="date" value="${esc(s.date)}" class="w-full min-h-[44px] px-3.5 rounded-xl bg-[#F8F7F2] border border-[#E5E7EB] text-[14px]" />
+                  <div class="grid grid-cols-2 gap-1.5">
+                    ${PAYMENT_METHODS.map((pm) => `
+                      <button type="button" data-action="tx-pm" data-val="${pm.id}" class="min-h-[42px] px-3 rounded-xl border text-[12px] font-semibold flex items-center justify-center gap-1.5 ${s.paymentMethod === pm.id ? 'bg-[#E8F0EC] border-[#1B4332] text-[#1B4332]' : 'bg-white border-[#E5E7EB] text-[#4B5563]'}">${iconHtml(pm.icon, 'w-4 h-4')} ${pm.label}</button>
+                    `).join('')}
+                  </div>
+                  <div class="grid grid-cols-2 gap-1.5 bg-[#F8F7F2] p-1 rounded-xl border border-[#E5E7EB]">
+                    <button type="button" data-action="tx-done" data-val="true" class="min-h-[40px] rounded-lg text-[12px] font-semibold ${s.isCompleted ? 'bg-white text-[#1B4332] shadow-sm border border-[#E5E7EB]' : 'text-[#6B7280]'}">${s.type === 'income' ? 'Realizado' : 'Pagado'}</button>
+                    <button type="button" data-action="tx-done" data-val="false" class="min-h-[40px] rounded-lg text-[12px] font-semibold ${!s.isCompleted ? 'bg-[#FEF3C7] text-[#B45309] shadow-sm' : 'text-[#6B7280]'}">Planificado</button>
+                  </div>
+                  ${s.error ? `<p class="text-[12px] font-medium text-[#DC2626] bg-[#FEE2E2] px-3 py-2 rounded-xl">${esc(s.error)}</p>` : ''}
+                  <button type="submit" class="w-full min-h-[50px] rounded-2xl text-white text-[15px] font-bold shadow-md" style="background-color:#1B4332">${s.id ? 'Guardar cambios' : 'Guardar movimiento'}</button>
+                </form>
+              </div>
+            </div>
+          `;
+        }
+
+        function renderSettings() {
+          if (!state.settingsOpen) return '';
+          return `
+            <div class="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/45 p-0 sm:p-4">
+              <div class="w-full max-w-[430px] bg-white rounded-t-3xl sm:rounded-3xl p-5 shadow-2xl space-y-4">
+                <div class="flex items-center justify-between border-b border-[#E5E7EB] pb-3">
+                  <div><h2 class="text-[16px] font-bold">Respaldo y Ajustes</h2><p class="text-[12px] text-[#6B7280]">100% local en este dispositivo</p></div>
+                  <button type="button" data-action="close-settings" class="w-9 h-9 rounded-full flex items-center justify-center text-[#6B7280]">${iconHtml('x', 'w-5 h-5')}</button>
+                </div>
+                <div class="space-y-2">
+                  <button type="button" data-action="export-json" class="w-full min-h-[46px] px-4 rounded-xl border border-[#E5E7EB] flex items-center gap-2.5 text-[14px] font-medium">${iconHtml('download', 'w-4 h-4 text-[#1B4332]')} Exportar respaldo (JSON)</button>
+                  <button type="button" data-action="export-csv" class="w-full min-h-[46px] px-4 rounded-xl border border-[#E5E7EB] flex items-center gap-2.5 text-[14px] font-medium">${iconHtml('download', 'w-4 h-4 text-[#2D6A4F]')} Exportar movimientos (CSV)</button>
+                  <input id="import-json-input" type="file" accept=".json,application/json" class="hidden" />
+                  <button type="button" data-action="import-json" class="w-full min-h-[46px] px-4 rounded-xl border border-[#E5E7EB] flex items-center gap-2.5 text-[14px] font-medium">${iconHtml('upload', 'w-4 h-4 text-[#B45309]')} Importar respaldo (JSON)</button>
+                  ${state.data.hasSampleData ? `<button type="button" data-action="clear-sample" class="w-full min-h-[46px] px-4 rounded-xl border border-[#F59E0B]/40 bg-[#FEF3C7]/60 flex items-center gap-2.5 text-[14px] font-semibold text-[#92400E]">${iconHtml('trash-2', 'w-4 h-4')} Limpiar datos de prueba</button>` : ''}
+                  <button type="button" data-action="reset-all" class="w-full min-h-[46px] px-4 rounded-xl border border-[#DC2626]/30 bg-[#FEE2E2]/60 flex items-center gap-2.5 text-[14px] font-semibold text-[#DC2626]">${iconHtml('rotate-ccw', 'w-4 h-4')} Reiniciar datos a cero</button>
+                </div>
+              </div>
+            </div>
+          `;
+        }
+
+        function render() {
+          const m = computeMetrics();
+          const showHoy = state.selectedYear !== today.year || state.selectedMonth !== today.month || state.selectedDate !== today.key;
+          let tabBody = '';
+          if (state.activeTab === 'calendario') tabBody = renderCalendario(m);
+          else if (state.activeTab === 'balance') tabBody = renderBalance(m);
+          else if (state.activeTab === 'presupuestos') tabBody = renderPresupuestos(m);
+          else tabBody = renderMetas(m);
+
+          const appEl = document.getElementById('app');
+          appEl.innerHTML = `
+            <header class="sticky top-0 z-20 px-4 pt-3 pb-3 border-b border-[#E5E7EB]/80 backdrop-blur-md" style="background:rgba(248,247,242,0.95)">
+              <div class="flex items-center justify-between gap-2 mb-3">
+                <div class="flex items-center bg-white border border-[#E5E7EB] rounded-full px-1 py-0.5 shadow-sm">
+                  <button type="button" data-action="prev-month" class="w-9 h-9 rounded-full flex items-center justify-center" aria-label="Mes anterior">${iconHtml('chevron-left', 'w-5 h-5')}</button>
+                  <span class="px-2 text-[14px] font-semibold min-w-[126px] text-center">${MONTHS_ES[state.selectedMonth]} ${state.selectedYear}</span>
+                  <button type="button" data-action="next-month" class="w-9 h-9 rounded-full flex items-center justify-center" aria-label="Mes siguiente">${iconHtml('chevron-right', 'w-5 h-5')}</button>
+                </div>
+                <div class="flex items-center gap-1.5">
+                  ${showHoy ? `<button type="button" data-action="go-today" class="h-9 px-3 rounded-full text-[12px] font-semibold bg-[#E8F0EC] text-[#1B4332]">Hoy</button>` : ''}
+                  <button type="button" data-action="open-settings" class="w-10 h-10 rounded-full bg-white border border-[#E5E7EB] flex items-center justify-center text-[#4B5563] shadow-sm" aria-label="Ajustes">${iconHtml('settings', 'w-[18px] h-[18px]')}</button>
+                </div>
+              </div>
+              <div class="rounded-2xl p-4 text-white shadow-sm" style="background:linear-gradient(135deg,#1B4332 0%,#2D6A4F 100%)">
+                <div class="flex items-start justify-between gap-2">
+                  <div>
+                    <p class="text-[11px] uppercase tracking-wider font-medium text-emerald-100/90">Saldo Disponible Real</p>
+                    <p class="text-[32px] leading-tight font-bold mt-0.5 tabular-nums">${formatMoney(m.availableReal)}</p>
+                  </div>
+                  ${m.totalSavedInGoals > 0 ? `<div class="text-right bg-white/10 rounded-xl px-2.5 py-1.5"><p class="text-[10px] text-emerald-100/80">Apartado metas</p><p class="text-[13px] font-semibold tabular-nums">${formatMoney(m.totalSavedInGoals)}</p></div>` : ''}
+                </div>
+                <div class="grid grid-cols-3 gap-2 mt-3 pt-3 border-t border-white/15">
+                  <div><p class="text-[10px] text-emerald-100/80 truncate">Ingr. Realizados</p><p class="text-[13px] font-semibold tabular-nums mt-0.5">${formatMoney(m.realInc)}</p></div>
+                  <div class="border-l border-white/15 pl-2"><p class="text-[10px] text-emerald-100/80 truncate">Gastos Pagados</p><p class="text-[13px] font-semibold text-rose-100 tabular-nums mt-0.5">${formatMoney(m.paidExp)}</p></div>
+                  <div class="border-l border-white/15 pl-2"><p class="text-[10px] text-emerald-100/80 truncate">Planificado Neto</p><p class="text-[13px] font-semibold tabular-nums mt-0.5 ${m.netPlanned < 0 ? 'text-amber-200' : 'text-emerald-100'}">${m.netPlanned >= 0 ? '+' : ''}${formatMoney(m.netPlanned)}</p></div>
+                </div>
+              </div>
+              ${state.data.hasSampleData ? `
+                <div class="mt-2.5 flex items-center justify-between gap-2 bg-[#FEF3C7] border border-[#F59E0B]/30 rounded-xl px-3 py-2">
+                  <p class="text-[12px] text-[#92400E] truncate">Mostrando datos de ejemplo</p>
+                  <button type="button" data-action="clear-sample" class="text-[11px] font-semibold text-[#92400E] bg-white/80 border border-[#F59E0B]/40 rounded-lg px-2.5 py-1.5 shrink-0">Limpiar datos de prueba</button>
+                </div>
+              ` : ''}
+            </header>
+            <main class="flex-1 px-4 pt-4 pb-28 space-y-4">${tabBody}</main>
+            <div class="fixed bottom-20 left-1/2 -translate-x-1/2 w-full max-w-[430px] z-30 pointer-events-none flex justify-end px-4">
+              <button type="button" data-action="open-new-tx" class="pointer-events-auto w-14 h-14 rounded-full text-white shadow-lg flex items-center justify-center active:scale-95 transition-transform" style="background-color:#1B4332" aria-label="Nuevo movimiento">${iconHtml('plus', 'w-7 h-7')}</button>
+            </div>
+            <nav class="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-[430px] z-20 bg-white border-t border-[#E5E7EB] px-2 pt-1.5 pb-2 shadow-[0_-4px_16px_rgba(0,0,0,0.04)]">
+              <div class="grid grid-cols-4 gap-1">
+                ${[
+                  ['calendario', 'Calendario', 'calendar'],
+                  ['balance', 'Balance', 'bar-chart-3'],
+                  ['presupuestos', 'Presupuestos', 'pie-chart'],
+                  ['metas', 'Metas', 'piggy-bank'],
+                ].map(([id, label, ic]) => {
+                  const act = state.activeTab === id;
+                  return `<button type="button" data-action="tab" data-tab="${id}" class="min-h-[48px] rounded-xl flex flex-col items-center justify-center gap-0.5 ${act ? 'text-[#1B4332]' : 'text-[#6B7280]'}"><div class="px-3.5 py-1 rounded-full ${act ? 'bg-[#E8F0EC]' : ''}">${iconHtml(ic, 'w-[19px] h-[19px]')}</div><span class="text-[11px] leading-none ${act ? 'font-semibold' : 'font-medium'}">${label}</span></button>`;
+                }).join('')}
+              </div>
+            </nav>
+            ${renderTxSheet()}
+            ${renderSettings()}
+            ${state.confirmModal ? `
+              <div class="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/40">
+                <div class="w-full max-w-[340px] bg-white rounded-2xl p-5 shadow-2xl border border-[#E5E7EB]">
+                  <h3 class="text-[16px] font-semibold">${esc(state.confirmModal.title)}</h3>
+                  <p class="text-[13px] text-[#6B7280] mt-2 leading-relaxed">${esc(state.confirmModal.message)}</p>
+                  <div class="flex gap-2 mt-5">
+                    <button type="button" data-action="confirm-cancel" class="flex-1 min-h-[44px] rounded-xl border border-[#E5E7EB] text-[14px] font-medium">Cancelar</button>
+                    <button type="button" data-action="confirm-ok" class="flex-1 min-h-[44px] rounded-xl bg-[#DC2626] text-white text-[14px] font-semibold">${esc(state.confirmModal.label || 'Confirmar')}</button>
+                  </div>
+                </div>
+              </div>
+            ` : ''}
+            ${state.toast ? `
+              <div class="fixed top-4 left-1/2 -translate-x-1/2 z-[70] max-w-[360px] w-[90%] pointer-events-none">
+                <div class="rounded-xl px-4 py-2.5 shadow-lg text-[13px] font-medium text-white ${state.toast.tone === 'error' ? 'bg-[#DC2626]' : 'bg-[#1B4332]'}">${esc(state.toast.msg)}</div>
+              </div>
+            ` : ''}
+          `;
+
+          if (window.lucide && window.lucide.createIcons) {
+            window.lucide.createIcons();
+          }
+          bindDynamicEvents();
+        }
+
+        function askDeleteCategory(catId) {
+          const cat = state.data.categories.find((c) => c.id === catId);
+          if (!cat) return;
+          const same = state.data.categories.filter((c) => c.type === cat.type);
+          if (same.length <= 1) { showToast('Debe quedar al menos una categoría de este tipo', 'error'); return; }
+          const fb = same.find((c) => c.id !== cat.id && (c.id === 'cat_otros_exp' || c.id === 'cat_otros_inc')) || same.find((c) => c.id !== cat.id);
+          const count = state.data.transactions.filter((t) => t.categoryId === cat.id).length;
+          state.confirmModal = {
+            title: 'Eliminar categoría',
+            message: count > 0
+              ? `¿Eliminar "${cat.name}"? Los ${count} movimientos asociados pasarán a "${fb.name}".`
+              : `¿Deseas eliminar la categoría "${cat.name}"?`,
+            label: 'Eliminar',
+            onConfirm: () => {
+              state.data.categories = state.data.categories.filter((c) => c.id !== cat.id);
+              delete state.data.budgets[cat.id];
+              if (count > 0) state.data.transactions = state.data.transactions.map((t) => t.categoryId === cat.id ? { ...t, categoryId: fb.id } : t);
+              saveData();
+              state.confirmModal = null;
+              showToast(`Categoría "${cat.name}" eliminada`);
+            },
+          };
+          render();
+        }
+
+        function syncSheetInputs() {
+          if (!state.txSheet) return;
+          const a = document.getElementById('tx-amount');
+          const d = document.getElementById('tx-desc');
+          const dt = document.getElementById('tx-date');
+          if (a) state.txSheet.amount = a.value;
+          if (d) state.txSheet.description = d.value;
+          if (dt) state.txSheet.date = dt.value;
+        }
+
+        function bindDynamicEvents() {
+          const catSel = document.getElementById('day-cat-select');
+          if (catSel) catSel.onchange = (e) => { state.dayCategoryFilter = e.target.value; render(); };
+
+          const nbcForm = document.getElementById('new-budget-cat-form');
+          if (nbcForm) {
+            nbcForm.onsubmit = (e) => {
+              e.preventDefault();
+              const name = (document.getElementById('nbc-name')?.value || '').trim();
+              const limit = parseFloat(document.getElementById('nbc-limit')?.value) || 0;
+              if (!name) return;
+              const nc = { id: `cat_${Date.now()}`, name, type: 'expense', icon: state.newBudgetCatIcon, color: '#374151' };
+              state.data.categories.push(nc);
+              state.data.budgets[nc.id] = Math.max(0, limit);
+              saveData();
+              state.showNewBudgetCat = false;
+              state.newBudgetCatIcon = 'tag';
+              showToast(`Categoría "${name}" creada`);
+            };
+          }
+
+          const gForm = document.getElementById('new-goal-form');
+          if (gForm) {
+            gForm.onsubmit = (e) => {
+              e.preventDefault();
+              const name = (document.getElementById('goal-name')?.value || '').trim();
+              const target = parseFloat(document.getElementById('goal-target')?.value);
+              const initial = parseFloat(document.getElementById('goal-initial')?.value) || 0;
+              const targetDate = document.getElementById('goal-date')?.value || '';
+              if (!name || !target || target <= 0) return;
+              state.data.goals.push({ id: `goal_${Date.now()}`, name, targetAmount: target, currentAmount: Math.max(0, initial), targetDate, isSample: false });
+              saveData();
+              state.showNewGoalForm = false;
+              showToast(`Meta "${name}" creada`);
+            };
+          }
+
+          const txForm = document.getElementById('tx-form');
+          if (txForm) {
+            txForm.onsubmit = (e) => {
+              e.preventDefault();
+              syncSheetInputs();
+              const s = state.txSheet;
+              const amt = parseFloat(String(s.amount).replace(',', '.'));
+              if (!amt || amt <= 0) { s.error = 'Ingresa un monto válido mayor a 0.'; render(); return; }
+              if (!s.description.trim()) { s.error = 'Agrega una descripción.'; render(); return; }
+              const payload = {
+                id: s.id || `tx_${Date.now()}`,
+                type: s.type,
+                amount: Math.round(amt * 100) / 100,
+                description: s.description.trim(),
+                categoryId: s.categoryId,
+                date: s.date || state.selectedDate,
+                paymentMethod: s.paymentMethod,
+                status: s.type === 'income' ? (s.isCompleted ? 'realizado' : 'planificado') : (s.isCompleted ? 'pagado' : 'planificado'),
+                isSample: false,
+              };
+              const exists = state.data.transactions.some((t) => t.id === payload.id);
+              state.data.transactions = exists
+                ? state.data.transactions.map((t) => t.id === payload.id ? payload : t)
+                : [payload, ...state.data.transactions];
+              saveData();
+              const [y, mo] = payload.date.split('-').map(Number);
+              if (y && mo) { state.selectedYear = y; state.selectedMonth = mo - 1; state.selectedDate = payload.date; }
+              state.txSheet = null;
+              showToast(exists ? 'Movimiento actualizado' : 'Movimiento registrado');
+            };
+          }
+
+          const imp = document.getElementById('import-json-input');
+          if (imp) {
+            imp.onchange = (e) => {
+              const file = e.target.files && e.target.files[0];
+              if (!file) return;
+              const r = new FileReader();
+              r.onload = (ev) => {
+                try {
+                  const p = JSON.parse(String(ev.target.result || ''));
+                  const d = p.data && Array.isArray(p.data.transactions) ? p.data : p;
+                  if (!Array.isArray(d.transactions)) throw new Error();
+                  state.data = {
+                    transactions: d.transactions,
+                    categories: Array.isArray(d.categories) && d.categories.length ? d.categories : DEFAULT_CATEGORIES.slice(),
+                    budgets: d.budgets || Object.assign({}, DEFAULT_BUDGETS),
+                    goals: Array.isArray(d.goals) ? d.goals : [],
+                    hasSampleData: Boolean(d.hasSampleData),
+                  };
+                  saveData();
+                  state.settingsOpen = false;
+                  showToast('Respaldo importado correctamente');
+                } catch (err) { showToast('Archivo inválido', 'error'); }
+              };
+              r.readAsText(file);
+            };
+          }
+        }
+
+        document.getElementById('app').addEventListener('click', (e) => {
+          const btn = e.target.closest('[data-action]');
+          if (!btn) return;
+          const act = btn.dataset.action;
+
+          if (act === 'tab') { state.activeTab = btn.dataset.tab; render(); }
+          else if (act === 'cal-mode') { state.calendarMode = btn.dataset.mode; render(); }
+          else if (act === 'select-date') { state.selectedDate = btn.dataset.date; render(); }
+          else if (act === 'day-filter') { state.dayTypeFilter = btn.dataset.val; state.dayCategoryFilter = 'todas'; render(); }
+          else if (act === 'prev-month') {
+            if (--state.selectedMonth < 0) { state.selectedMonth = 11; state.selectedYear--; }
+            state.selectedDate = formatDateKey(state.selectedYear, state.selectedMonth, 1);
+            render();
+          } else if (act === 'next-month') {
+            if (++state.selectedMonth > 11) { state.selectedMonth = 0; state.selectedYear++; }
+            state.selectedDate = formatDateKey(state.selectedYear, state.selectedMonth, 1);
+            render();
+          } else if (act === 'go-today') {
+            state.selectedYear = today.year; state.selectedMonth = today.month; state.selectedDate = today.key; render();
+          } else if (act === 'toggle-status') {
+            let msg = '';
+            state.data.transactions = state.data.transactions.map((tx) => {
+              if (tx.id !== btn.dataset.id) return tx;
+              if (tx.type === 'income') { const n = tx.status === 'realizado' ? 'planificado' : 'realizado'; msg = n === 'realizado' ? 'Marcado como Realizado' : 'Marcado como Planificado'; return { ...tx, status: n }; }
+              const n = tx.status === 'pagado' ? 'planificado' : 'pagado'; msg = n === 'pagado' ? 'Marcado como Pagado' : 'Marcado como Planificado'; return { ...tx, status: n };
+            });
+            saveData(); showToast(msg);
+          } else if (act === 'open-new-tx') {
+            const defCat = state.data.categories.find((c) => c.type === 'expense');
+            state.txSheet = { id: null, type: 'expense', amount: '', description: '', categoryId: defCat ? defCat.id : '', date: state.selectedDate, paymentMethod: 'Transferencia', isCompleted: true, showNewCat: false, manageCats: false, newCatIcon: 'tag', error: '' };
+            render();
+          } else if (act === 'edit-tx') {
+            const tx = state.data.transactions.find((t) => t.id === btn.dataset.id);
+            if (!tx) return;
+            state.txSheet = { id: tx.id, type: tx.type, amount: String(tx.amount), description: tx.description, categoryId: tx.categoryId, date: tx.date, paymentMethod: tx.paymentMethod, isCompleted: tx.status === 'realizado' || tx.status === 'pagado', showNewCat: false, manageCats: false, newCatIcon: 'tag', error: '' };
+            render();
+          } else if (act === 'delete-tx') {
+            const tx = state.data.transactions.find((t) => t.id === btn.dataset.id);
+            if (!tx) return;
+            state.confirmModal = {
+              title: 'Eliminar movimiento',
+              message: `¿Eliminar "${tx.description}" por ${formatMoney(tx.amount)}?`,
+              label: 'Eliminar',
+              onConfirm: () => { state.data.transactions = state.data.transactions.filter((t) => t.id !== tx.id); saveData(); state.confirmModal = null; showToast('Movimiento eliminado'); },
+            };
+            render();
+          } else if (act === 'close-tx-sheet') { state.txSheet = null; render(); }
+          else if (act === 'tx-type') { syncSheetInputs(); state.txSheet.type = btn.dataset.val; state.txSheet.manageCats = false; render(); }
+          else if (act === 'tx-pm') { syncSheetInputs(); state.txSheet.paymentMethod = btn.dataset.val; render(); }
+          else if (act === 'tx-done') { syncSheetInputs(); state.txSheet.isCompleted = btn.dataset.val === 'true'; render(); }
+          else if (act === 'tx-toggle-new-cat') { syncSheetInputs(); state.txSheet.showNewCat = !state.txSheet.showNewCat; render(); }
+          else if (act === 'tx-toggle-manage-cats') { syncSheetInputs(); state.txSheet.manageCats = !state.txSheet.manageCats; render(); }
+          else if (act === 'tx-new-cat-icon') { syncSheetInputs(); state.txSheet.newCatIcon = btn.dataset.icon; render(); }
+          else if (act === 'tx-pick-cat') {
+            syncSheetInputs();
+            if (state.txSheet.manageCats) askDeleteCategory(btn.dataset.id);
+            else { state.txSheet.categoryId = btn.dataset.id; render(); }
+          } else if (act === 'tx-create-cat') {
+            syncSheetInputs();
+            const name = (document.getElementById('tx-new-cat-name')?.value || '').trim();
+            if (!name) return;
+            const nc = { id: `cat_${Date.now()}`, name, type: state.txSheet.type, icon: state.txSheet.newCatIcon, color: state.txSheet.type === 'income' ? '#2D6A4F' : '#374151' };
+            state.data.categories.push(nc);
+            if (nc.type === 'expense') state.data.budgets[nc.id] = 0;
+            saveData();
+            state.txSheet.categoryId = nc.id;
+            state.txSheet.showNewCat = false;
+            showToast(`Categoría "${name}" creada`);
+          } else if (act === 'toggle-new-budget-cat') { state.showNewBudgetCat = !state.showNewBudgetCat; render(); }
+          else if (act === 'pick-nbc-icon') { state.newBudgetCatIcon = btn.dataset.icon; render(); }
+          else if (act === 'edit-budget') { state.editingBudgetCatId = btn.dataset.id; render(); }
+          else if (act === 'save-budget') {
+            const val = Math.max(0, parseFloat(document.getElementById('budget-edit-input')?.value) || 0);
+            state.data.budgets[btn.dataset.id] = val;
+            saveData(); state.editingBudgetCatId = null; showToast('Presupuesto actualizado');
+          } else if (act === 'delete-cat') { askDeleteCategory(btn.dataset.id); }
+          else if (act === 'toggle-new-goal') { state.showNewGoalForm = !state.showNewGoalForm; render(); }
+          else if (act === 'goal-open-act') { state.goalAction = { goalId: btn.dataset.id, mode: btn.dataset.mode }; render(); }
+          else if (act === 'goal-cancel-act') { state.goalAction = null; render(); }
+          else if (act === 'goal-confirm-act') {
+            const amt = parseFloat(document.getElementById('goal-act-amt')?.value);
+            const g = state.data.goals.find((x) => x.id === btn.dataset.id);
+            if (!g || !amt || amt <= 0) { showToast('Ingresa un monto válido', 'error'); return; }
+            if (state.goalAction.mode === 'withdraw' && amt > g.currentAmount) { showToast('Monto mayor al disponible en la meta', 'error'); return; }
+            g.currentAmount = Math.round(Math.max(0, g.currentAmount + (state.goalAction.mode === 'add' ? amt : -amt)) * 100) / 100;
+            saveData(); state.goalAction = null;
+            showToast('Meta actualizada');
+          } else if (act === 'delete-goal') {
+            const g = state.data.goals.find((x) => x.id === btn.dataset.id);
+            if (!g) return;
+            state.confirmModal = {
+              title: 'Eliminar meta',
+              message: `¿Eliminar "${g.name}"? El dinero apartado volverá a tu Saldo Disponible Real.`,
+              label: 'Eliminar',
+              onConfirm: () => { state.data.goals = state.data.goals.filter((x) => x.id !== g.id); saveData(); state.confirmModal = null; showToast('Meta eliminada'); },
+            };
+            render();
+          } else if (act === 'open-settings') { state.settingsOpen = true; render(); }
+          else if (act === 'close-settings') { state.settingsOpen = false; render(); }
+          else if (act === 'confirm-cancel') { state.confirmModal = null; render(); }
+          else if (act === 'confirm-ok') { const fn = state.confirmModal && state.confirmModal.onConfirm; if (fn) fn(); }
+          else if (act === 'clear-sample') {
+            state.confirmModal = {
+              title: 'Limpiar datos de prueba',
+              message: 'Se eliminarán los movimientos y metas de ejemplo para empezar desde cero.',
+              label: 'Limpiar',
+              onConfirm: () => {
+                state.data.transactions = state.data.transactions.filter((t) => !t.isSample);
+                state.data.goals = state.data.goals.filter((g) => !g.isSample);
+                state.data.hasSampleData = false;
+                saveData(); state.confirmModal = null; state.settingsOpen = false;
+                showToast('Datos de prueba eliminados');
+              },
+            };
+            render();
+          } else if (act === 'reset-all') {
+            state.confirmModal = {
+              title: 'Reiniciar datos a cero',
+              message: 'Se borrarán todos tus movimientos, presupuestos personalizados y metas.',
+              label: 'Reiniciar',
+              onConfirm: () => {
+                state.data = { transactions: [], categories: DEFAULT_CATEGORIES.slice(), budgets: Object.assign({}, DEFAULT_BUDGETS), goals: [], hasSampleData: false };
+                saveData(); state.confirmModal = null; state.settingsOpen = false;
+                showToast('Datos reiniciados a cero');
+              },
+            };
+            render();
+          } else if (act === 'export-json') {
+            const blob = new Blob([JSON.stringify({ exportedAt: new Date().toISOString(), data: state.data }, null, 2)], { type: 'application/json' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a'); a.href = url; a.download = `respaldo-finanzas-${today.key}.json`; a.click(); URL.revokeObjectURL(url);
+            showToast('Respaldo JSON descargado');
+          } else if (act === 'export-csv') {
+            const catMap = {}; state.data.categories.forEach((c) => { catMap[c.id] = c.name; });
+            const rows = ['Fecha,Tipo,Concepto,Categoría,Método,Estado,Monto'].concat(state.data.transactions.map((t) => [
+              t.date, t.type === 'income' ? 'Ingreso' : 'Egreso', `"${String(t.description || '').replace(/"/g, '""')}"`,
+              `"${String(catMap[t.categoryId] || '').replace(/"/g, '""')}"`, t.paymentMethod, t.status, Number(t.amount).toFixed(2)
+            ].join(',')));
+            const blob = new Blob(['\uFEFF' + rows.join('\n')], { type: 'text/csv;charset=utf-8;' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a'); a.href = url; a.download = `movimientos-finanzas-${today.key}.csv`; a.click(); URL.revokeObjectURL(url);
+            showToast('CSV descargado');
+          } else if (act === 'import-json') {
+            document.getElementById('import-json-input')?.click();
+          }
+        });
+
+        render();
+      })();
+    </script>
+  </body>
+</html>
